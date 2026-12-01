@@ -205,6 +205,16 @@ def create_candidate(devices, comps, nets, index, levels, att, structs, seed, va
     core,rl_actions=_align_rl(sp.par,core,cc,estimate_nets,ci,plan)
     core,source_actions=_control_sources(sp.par,core,cc,ci,plan)
     used+=context.get('series_alignment',{}).get('trials',0)
+    if columns:
+        # The chosen columns already carry MOS/PMOS/BJT continuation evidence.
+        # Correct mirror-dependent pin offsets before modules bind to the core.
+        from netlist2schematic.layout.column_pin_alignment import refine_column_pins
+        # Synthetic attachment edges belong only to the SA estimator: feeding
+        # them to static geometry would duplicate real pins as foreign nets.
+        core,context=refine_column_pins(sp.par,core,cc,cn,ci,context,options,
+            plan=column_plan,deadline=until,seconds=max(0,until-perf_counter()),
+            max_trials=max(0,128-used))
+        used+=context['layout_pin_alignment']['trials']
     if branch_report is not None and branch_report.get('applied'):
         from netlist2schematic.plugins.passive_skeleton.packing_recovery import prepare_and_pack
         core,packed,report,branch_report=prepare_and_pack(sp.par,core,comps,nets,index,plan,options,
@@ -234,7 +244,7 @@ def create_candidate(devices, comps, nets, index, levels, att, structs, seed, va
         display_rows={n:core.cell_of[i][0] for n,i in ci.items()},
         rl_row_evidence=deepcopy(rows['rl_bridges']),rl_skipped=deepcopy(rows['skipped_bridges']),
         active_column_actions=rl_actions,source_attachment_actions=source_actions,core_preflight=preflight,
-        core_finalizers={k:deepcopy(context[k]) for k in ('layout_columns','series_alignment') if k in context},
+        core_finalizers={k:deepcopy(context[k]) for k in ('layout_columns','series_alignment','layout_pin_alignment') if k in context},
         generation_seconds=round(perf_counter()-started,6))
     if branch_rows is not None:
         report['layout_branch_rows']=deepcopy(branch_rows)
@@ -249,6 +259,8 @@ def create_candidate(devices, comps, nets, index, levels, att, structs, seed, va
             layout_hierarchy=hierarchy_report(core),passive_skeleton=report,
             passive_layout_policy='skeleton',passive_layout=dict(version=plan['version'],policy='skeleton',
                 core_only_sa=True,post_sa_local_coordinates=True))
+        if 'layout_pin_alignment' in context:
+            metadata['layout_pin_alignment']=deepcopy(context['layout_pin_alignment'])
         if budget_policy.adaptive:
             metadata['layout_budget']=dict(budget_limits,
                 normal=deepcopy(report.get('normal_packing_budget',dict(attempted=False,stop_reason='fast_path_completed'))),

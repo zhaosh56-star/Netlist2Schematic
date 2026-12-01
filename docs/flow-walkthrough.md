@@ -51,7 +51,7 @@
 
 默认 `--branch-layout auto` 在候选2/3里，先确定连续主列、短旁支与跨行区域顺序，再进行SA。真正串接的D/S、C/E优先成列；折叠、分叉和跨区联系可以水平交接。共电源、时钟或偏置不能单独把所有器件合成一大块。
 
-主要实现：`layout/structured_placement.py`、`plugins/columns/column_layout.py`、`plugins/organization/`。初始化可调整物理轴以留出通道，SA中不无限插行、扩列。真实引脚对齐不等于器件图形原点同列，收尾由 `layout/series_alignment.py`等检查。
+主要实现：`layout/structured_placement.py`、`plugins/columns/column_layout.py`、`plugins/organization/`。初始化可调整物理轴以留出通道，SA中不无限插行、扩列。真实引脚对齐不等于器件图形原点同列：原串联换列收尾之后，`layout/column_pin_alignment.py`还会按已确认主列微调列内dx，处理镜像MOS、互补管和MOS/BJT之间的真实引脚偏差，再插入无源模块。固定器件、行列、朝向及几何检查继续保留，详见[主列引脚对齐](column-pin-alignment.md)。
 
 ### 候选2和3的区别
 
