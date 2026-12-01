@@ -902,6 +902,11 @@ def _finish(data, par, placement, comps, nets, comp_index, base, destination,
         data['series_alignment']['current'] = measure_series(
             placement, comp_index, data['series_alignment']['relations'])
         data['series_alignment']['measurement_stage'] = 'final_output'
+    if isinstance(data.get('layout_pin_alignment'), dict) and 'relations' in data['layout_pin_alignment']:
+        from netlist2schematic.layout.column_pin_alignment import measure as measure_column_pins
+        data['layout_pin_alignment']['current'] = measure_column_pins(
+            placement, comp_index, data['layout_pin_alignment']['relations'])
+        data['layout_pin_alignment']['measurement_stage'] = 'final_output'
     if isinstance(data.get('layout_symmetry'), dict):
         # Recovery may enlarge physical axes. Saved rerouting/redraw never
         # regularizes devices; this only measures the positions being exported.

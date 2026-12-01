@@ -465,6 +465,14 @@ def select_layout(path, *, cell=None, iterations=20000, seed=20261029,
                     deadline=min(candidate_deadline, local_refinement_deadline),
                     seconds=max(0, local_refinement_deadline-perf_counter()),
                     max_trials=max(0, local_trial_limit-column_trials))
+                if column_layout == 'auto' and identifier in ('2', '3'):
+                    from netlist2schematic.layout.column_pin_alignment import refine_column_pins
+                    placement, metadata = refine_column_pins(
+                        par, placement, comps, nets, index, metadata, effective_options,
+                        plan=shared_column_plan, deadline=min(candidate_deadline, local_refinement_deadline),
+                        seconds=max(0, local_refinement_deadline-perf_counter()),
+                        max_trials=max(0, local_trial_limit-column_trials-
+                                       metadata.get('series_alignment', {}).get('trials', 0)))
             if column_layout == 'auto' and identifier != '0' and metadata.get('layout_style') == 'structured':
                 from netlist2schematic.plugins.columns.column_layout import build_column_plan, measure_columns, VERSION
                 if shared_column_plan is None:
