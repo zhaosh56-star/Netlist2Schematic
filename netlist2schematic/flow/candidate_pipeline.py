@@ -162,12 +162,15 @@ def run_candidates(source, par, normal, *, budget, stages, check_source, cell, s
                    spacing_scale=1.5, fallback_seconds=60, fallback_policy='auto',
                    rescue_policy='auto', finishing_reserve=10, simplify_policy='safe',
                    simplify_seconds=5, route_tradeoff='strict', branch_layout='off'):
-    """Always finish both primary pipelines; candidate 1 and bus are failure-only."""
-    from netlist2schematic.flow import run_flow
+    """Finish both primary pipelines; candidate 1 is failure-only.
+
+    Exhaustion preserves diagnostics instead of replacing the active framework
+    with a bus drawing. Explicit legacy bus construction is a separate entry.
+    """
     started = perf_counter()
     records, results = [], []
     report = dict(version=POLICY, primary_candidates=['2', '3'],
-                  candidate_order=[], reference_fallback_only=True,
+                  candidate_order=[], reference_fallback_only=True, automatic_bus=False,
                   stage_caps=dict(normal=normal_seconds, primary_repair=repair_seconds,
                                   local_rescue=rescue_seconds, spacing_retry=spacing_seconds),
                   candidates=records)
@@ -188,27 +191,13 @@ def run_candidates(source, par, normal, *, budget, stages, check_source, cell, s
             results.append(deepcopy((key, *result[:5], result[5], quality, identifier)))
 
     if not results:
-        if fallback_policy != 'auto':
-            raise RoutingFailure('No candidate pipeline produced a verified drawing',
-                                 dict(reason='candidate_pipelines_failed', candidate_pipeline=deepcopy(report)))
         check_source()
-        seconds = budget.allocate('bus_fallback', fallback_seconds, reserve=finishing_reserve)
-        if seconds <= 0:
-            raise RoutingFailure('No time remains for the bus fallback',
-                dict(reason='time_budget', candidate_pipeline=deepcopy(report), stages=deepcopy(stages)))
-        try:
-            result = run_flow._bus_result(source, cell, seed, options, seconds, stages,
-                                          trigger='all_candidate_pipelines_failed')
-        except FAILURES as exc:
-            exc.diagnostics['candidate_pipeline'] = deepcopy(report)
-            exc.diagnostics['stages'] = deepcopy(stages)
-            raise
-        check_source()
-        report.update(selected_candidate=None, selected_stage='bus_fallback',
-                      stop_reason='all_candidates_failed_bus_verified',
+        report.update(selected_candidate=None, selected_stage=None,
+                      stop_reason='no_verified_layout_preserving_route',
                       elapsed_seconds=round(perf_counter()-started, 6))
-        result[4]['candidate_pipeline'] = deepcopy(report)
-        return result
+        raise RoutingFailure('No candidate pipeline produced a verified drawing; automatic bus replacement is disabled',
+            dict(reason='candidate_pipelines_failed', automatic_bus=False,
+                 candidate_pipeline=deepcopy(report), stages=deepcopy(stages)))
 
     # Cleanup is shared and performed before selection, so the winner is based
     # on the same final wires that will be saved, rather than stale SA scores.

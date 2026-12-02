@@ -118,12 +118,15 @@ class IndependentCandidateTests(unittest.TestCase):
         self.assertTrue(outcome[4]['quality']['reference_fallback_used'])
         self.assertEqual(budget.snapshot()['elapsed_seconds'], 540)
 
-    def test_bus_only_after_reference_own_recovery_and_independent_60_seconds(self):
-        outcome, _ = self.run_schedule()
-        self.assertEqual(self.events[-1], ('bus', 'bus_fallback', 60, 630))
-        self.assertEqual(self.clock.now, 690)
-        self.assertEqual(outcome[4]['candidate_pipeline']['candidate_order'], ['2', '3', '1'])
-        self.assertIsNone(outcome[4]['candidate_pipeline']['selected_candidate'])
+    def test_all_candidates_fail_without_replacing_the_frame_by_a_bus(self):
+        with self.assertRaises(RoutingFailure) as caught:
+            self.run_schedule()
+        self.assertFalse(any(i == 'bus' for i, _, _, _ in self.events))
+        self.assertEqual(self.clock.now, 630)
+        diagnostic = caught.exception.diagnostics
+        self.assertFalse(diagnostic['automatic_bus'])
+        self.assertEqual(diagnostic['candidate_pipeline']['candidate_order'], ['2', '3', '1'])
+        self.assertIsNone(diagnostic['candidate_pipeline']['selected_candidate'])
 
     def test_successful_first_candidate_does_not_skip_candidate_three(self):
         self.controls['2', 'normal'] = result(2, bends=3, crossings=0, wirelength=100)
