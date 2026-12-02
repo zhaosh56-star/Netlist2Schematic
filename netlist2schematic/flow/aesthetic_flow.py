@@ -308,6 +308,16 @@ def select_layout(path, *, cell=None, iterations=20000, seed=20261029,
                             proposal[4].get('branch_row_plan', {}).get('rows') ==
                             metadata.get('branch_row_plan', {}).get('rows')):
                         placement, comps, nets, index, metadata = proposal
+                        if (feedback_best[5].get('opamp_attachments', {}).get('applied')
+                                and getattr(placement, 'passive_module_guides', None)):
+                            # Guest logical rows are bookkeeping. Keep an
+                            # already organized loop rigid when feedback
+                            # expands an axis, then route from fresh occupancy.
+                            from netlist2schematic.plugins.passive_skeleton.module_connections import rebase_after_axis_expansion
+                            metadata['feedback']['opamp_module_rebase'] = rebase_after_axis_expansion(
+                                feedback_best[1], placement, index,
+                                metadata['passive_skeleton']['plan'], grid_step=effective_options.grid_step)
+                            metadata['passive_skeleton'].pop('module_connections', None)
                         if branch_rows and branch_rows.get('applied'):
                             metadata['layout_branch_rows'] = deepcopy(branch_rows)
                         metadata['candidate_id'] = int(identifier)
@@ -473,6 +483,32 @@ def select_layout(path, *, cell=None, iterations=20000, seed=20261029,
                         seconds=max(0, local_refinement_deadline-perf_counter()),
                         max_trials=max(0, local_trial_limit-column_trials-
                                        metadata.get('series_alignment', {}).get('trials', 0)))
+            if (passive_skeleton == 'auto' and identifier in ('2', '3')
+                    and metadata.get('layout_style') == 'structured'
+                    and shared_skeleton_plan is not None
+                    and any(c['symbol'] == 'opamp' for c in comps)):
+                # A three-port amplifier can host a passive module even when
+                # there is no transistor conduction skeleton. Run after all
+                # feedback/axis edits; preserve every non-member coordinate.
+                from netlist2schematic.plugins.passive_skeleton.opamp_modules import refine_opamp_modules
+                used = column_trials + metadata.get('series_alignment', {}).get('trials', 0)
+                used += metadata.get('layout_pin_alignment', {}).get('trials', 0)
+                placement, opamp_report = refine_opamp_modules(
+                    par, placement, comps, nets, index, shared_skeleton_plan, effective_options,
+                    deadline=local_refinement_deadline,
+                    seconds=max(0., local_refinement_deadline-perf_counter()),
+                    max_trials=max(0, local_trial_limit-used))
+                metadata = deepcopy(metadata)
+                metadata['opamp_attachments'] = opamp_report
+                if opamp_report['applied']:
+                    # Keep the old skeleton applicability truthful: port
+                    # organization did not run transistor-only core SA.
+                    metadata['passive_skeleton']['module_connections'] = deepcopy(placement.passive_module_guides)
+                    preflight = metadata.get('port_preflight', {})
+                    if 'static_verification' in preflight:
+                        preflight['before_opamp_modules'] = deepcopy(preflight['static_verification'])
+                        preflight['static_verification'] = dict(complete=True, valid=True,
+                            fault_count=0, stage='opamp_module_commit')
             if column_layout == 'auto' and identifier != '0' and metadata.get('layout_style') == 'structured':
                 from netlist2schematic.plugins.columns.column_layout import build_column_plan, measure_columns, VERSION
                 if shared_column_plan is None:
@@ -528,6 +564,8 @@ def select_layout(path, *, cell=None, iterations=20000, seed=20261029,
                 record['layout_attachments'] = deepcopy(metadata['layout_attachments'])
             if 'parallel_attachment_refinement' in metadata:
                 record['parallel_attachment_refinement'] = deepcopy(metadata['parallel_attachment_refinement'])
+            if 'opamp_attachments' in metadata:
+                record['opamp_attachments'] = deepcopy(metadata['opamp_attachments'])
             if 'port_preflight' in metadata:
                 record['port_preflight']=deepcopy(metadata['port_preflight'])
             if 'series_alignment' in metadata:

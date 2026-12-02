@@ -71,6 +71,10 @@ def rebase_after_axis_expansion(before, after, index, plan, *, grid_step=2):
     """
     records=[]
     for group in plan['groups']:
+        # Port-hosted amplifier refinement may organize only some modules.
+        # Unchanged guests retain the spacing retry's normal axis behaviour.
+        if group['id'] not in getattr(before, 'passive_module_guides', {}):
+            continue
         terminals=[t for ts in group['anchors'].values() for t in ts]
         if group.get('conduction', {}).get('conduction_ports'):
             terminals=list(group['conduction']['conduction_ports'].values())
