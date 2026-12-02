@@ -57,6 +57,22 @@
 
 所以二维能力**不只是失败才触发**：正常择优负责比较少量更好的位置，失败搜索负责把尚未放齐的模块补齐。两者各有调用条件与账本；都不在试摆里执行A*。完整最终连接仍需随后验收，估价改善不保证每张图实际线长都下降。
 
+### 黑盒运放的端口模块（2026-12-02）
+
+`opamp_modules.py`补上没有MOS/BJT时的端口宿主路径，不把E运放加入晶体管电流分层。原计划已能识别并联RC，但纯运放电路不满足有源骨架入口条件；现在默认structured＋flexible候选2/3在SA、原朝向/间距、候选反馈及列对齐之后，尝试以下局部整理：
+
+- 同一个运放OUT与IN+或IN−之间有唯一归属的完整串并联模块，按真实端口方向组织反馈通道；优先输入所在侧，也检查有限的另一侧或邻近通道。
+- 只连接一个明确运放端口的端部附件，按实际引脚横纵坐标对齐，避免与符号中心对齐产生的小折线。
+- 模块保持真实端子、串并联顺序和二极管极性。只改变该组无源器件的合法朝向及`local_offset`；宿主、MOS/BJT、无关器件、公共行列轴与逻辑占位不变。
+
+试摆共享现有候选局部收尾1秒／128次的**剩余额度**，没有新增A*调用或正常预算。先比较端口方向、接入错位与估计线长；估计总线长不得超过本次整理起点115%，再通过固定出线、器件/标记保护区、模块内部连线等原静态检查才提交。最终仍走原A*、完整验收、折角优先选图和安全缩线。估计护栏不代表最终真实线长保证。
+
+固定附件、归属歧义、源器件模块、供电附件仍保留原处理。**独立反馈环共用运放端口时跳过单独移动**：这需要联合分配通道，不能仅凭各自端点距离改善就分别调整。对应的跳过原因记为`shared_feedback_port_requires_joint_plan`，本轮没有扩展到多环联合布局。
+
+JSON的`opamp_attachments`记录依据、候选次数、局部动作、估计前后值、跳过原因和耗时；`passive_skeleton.applied`仍只表示原有晶体管骨架插入，不会被这个新步骤冒充。候选3反馈和扩距恢复会保持已整理模块的刚性平移并清空旧路线；重布、简化和独立重绘仅恢复保存坐标。候选1与`--passive-skeleton off`不调用此步骤。
+
+C09（`tia-model.cir --cell main`）同参重跑：**672／1／7→456／0／6**（信号线长／交叉／折角），线长减少32.1%；并联RC更紧凑，R6与IN+真实引脚对齐。C13、双反馈振荡器及RC/RLC兼容样例的位置与线路均保持一致。47例旧结果的拓扑筛查仅C09符合新增条件，本轮没有重跑全部47例。证据：`output/opamp-port-modules-20261202/index.html`，详细测试口径见[验证状态](validation-status.md)。
+
 ## 可选的独立附件预算接口
 
 算法API接受 `layout_budget='legacy'|'adaptive'`。主CLI默认仍为legacy，未新增同名CLI参数；网页适配明确选择adaptive。调用 `select_layout()`、`create_candidates()`或内部 `_normal_result()`及后续 `primary_recovery.repair()`时应使用同一策略。
@@ -88,6 +104,7 @@ adaptive仅在必要插入因时间或次数耗尽时补试，不把位置枚举
 | `plugins/passive_skeleton/placement.py`、`module_geometry.py`、`module_connections.py` | 预留、模板几何、实际端口及内部连线 |
 | `plugins/passive_skeleton/terminal_slots.py`、`normal_choice.py` | 原端部规整与共享额度的正常择优 |
 | `plugins/passive_skeleton/junction_modules.py`、`module_alternatives.py` | 有证据的双臂汇合与整组姿态、通道候选 |
+| `plugins/passive_skeleton/opamp_modules.py` | 黑盒运放的完整反馈模块和真实引脚端部对齐 |
 | `plugins/passive_skeleton/packing_search.py`、`packing_recovery.py` | 失败续插和恢复现场 |
 | `common/layout_budget.py`、`plugins/passive_skeleton/packing_budget.py` | 可选adaptive额度与共享账本 |
 | `plugins/passive_skeleton/module_access.py` | 失败救援中的安全短接 |
