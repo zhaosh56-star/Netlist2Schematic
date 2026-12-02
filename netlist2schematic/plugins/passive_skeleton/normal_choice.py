@@ -1,8 +1,9 @@
 """Bounded normal-stage choices around an already legal passive packing.
 
-Keep the complete incumbent throughout. End attachments may translate in two
-dimensions; inter-branch bridges stay in their typed corridor. Inline branches,
-coupled banks, fixed guests and the active frame are never reorganized here.
+Keep the complete incumbent throughout. End attachments and inter-branch
+bridges may change a complete module's pose in nearby real-port corridors.
+Confirmed two-arm nodes move together. Inline branches, coupled banks, fixed
+guests and the active frame are never reorganized here.
 No annealing or path search is called by this module.
 """
 from copy import deepcopy
@@ -12,9 +13,9 @@ from time import perf_counter
 
 from netlist2schematic.routing.routing_rules import EPS, build_scene, check_deadline
 from netlist2schematic.routing.orthogonal_router import RoutingFailure
-from .terminal_slots import is_terminal, _targets, _channels, _score, _rigid_move
+from .terminal_slots import is_terminal, _targets, _channels, _score
 
-VERSION = 'normal-module-choice-v1'
+VERSION = 'normal-module-choice-v2'
 
 
 def _mode(group):
@@ -80,6 +81,17 @@ def _position_key(frame, index, group):
     return tuple((frame.pos_of(index[n]), frame.orient[index[n]]) for n in group['members'])
 
 
+def _pose_stream(original, alternatives):
+    """Let both old translations and complete module poses use the quota."""
+    streams = [iter(alternatives), iter(original)]
+    while streams:
+        for stream in list(streams):
+            try:
+                yield next(stream)
+            except StopIteration:
+                streams.remove(stream)
+
+
 def _improves(before_key, before, after_key, after):
     # Access safety must not improve at the expense of longer, more costly
     # estimated connections. Use the existing estimator and original weights.
@@ -109,11 +121,26 @@ def refine_modules(par, frame, comps, nets, index, plan, options, *, deadline=No
         max_trials_per_module=16, incumbent_validated=True, active_frame_preserved=True,
         budget='bounded_window_within_candidate_deadline', stop_reason='no_improvement')
     current = frame
+    # A proven two-arm node must be considered together before independent
+    # translations can separate it again. This shares the existing window
+    # and trial ledger; circuits without such evidence keep the old stream.
+    from .junction_modules import discover, refine_junctions
+    junctions, _ = discover(plan, comps)
+    protected = set()
+    if junctions and max_trials and perf_counter() < stop:
+        current, joint = refine_junctions(par, current, comps, nets, index, plan, options,
+            deadline=min(stop, perf_counter()+max(0., stop-started)*.35),
+            max_trials=min(16, max_trials))
+        report['joint_nodes'] = joint
+        report['trials'] += joint['trials']
+        report['applied'] = joint['applied']
+        protected = set(joint['protected_groups'])
     coupled = {gid for family in plan['families'] for gid in family['groups']}
     fixed = set(getattr(frame, 'fixed', ())) | set(getattr(frame, 'fixed_cells', {}))
     groups = []
     for group in plan['groups']:
-        reason = ('coupled_family' if group['id'] in coupled else
+        reason = ('joint_node_preserved' if group['id'] in protected else
+                  'coupled_family' if group['id'] in coupled else
                   'fixed_guest' if any(n in fixed or index[n] in fixed for n in group['members']) else
                   'preserve_typed_branch' if not _mode(group) else None)
         if reason:
@@ -141,31 +168,42 @@ def refine_modules(par, frame, comps, nets, index, plan, options, *, deadline=No
                 trials=0, legal_alternatives=0, before=before, accepted=False, stop_reason='exhausted')
             report['modules'].append(module)
             seen = {_identity(current, index, group)}
+            static_rejections = set()
             legal_positions = {_position_key(current, index, group)}
             own = {index[n] for n in group['members']}
             timed_out = False
             try:
-                for trial in _proposals(par, current, comps, nets, index, group,
-                                        options, scene, channels, stop):
+                from .module_alternatives import alternatives, frame_preserved
+                old = _proposals(par, current, comps, nets, index, group,
+                                 options, scene, channels, stop)
+                poses = (alternatives(par, current, comps, nets, index, group,
+                                      options, scene, channels, stop)
+                         if before['bends'] or before['access_conflicts'] else iter(()))
+                for trial in _pose_stream(old, poses):
                     check_deadline(stop, 'normal_module_choice')
                     key = _identity(trial, index, group)
                     if key in seen:
                         continue
                     seen.add(key)
+                    position = _position_key(trial, index, group)
+                    if position in static_rejections:
+                        continue
                     if module['trials'] >= 16 or report['trials'] >= max_trials:
                         module['stop_reason'] = 'trial_budget'
                         break
                     module['trials'] += 1
                     report['trials'] += 1
-                    if not _rigid_move(current, trial, own):
+                    if not frame_preserved(current, trial, own):
                         continue
                     from .placement import _guest_guards
                     from .module_connections import check_guides
                     from netlist2schematic.plugins.preflight.placement_preflight import _static_faults
                     if not _guest_guards(par, trial, comps, index, plan['groups']):
+                        static_rejections.add(position)
                         continue
                     faults = _static_faults(par, trial, nets, index, options, stop)
                     if faults['count'] or faults['hard'] or check_guides(par, trial, nets, index, options, stop):
+                        static_rejections.add(position)
                         continue
                     score, metrics = _score(par, trial, comps, nets, index, group, channels, options, stop)
                     legal_positions.add(_position_key(trial, index, group))
@@ -183,6 +221,7 @@ def refine_modules(par, frame, comps, nets, index, plan, options, *, deadline=No
             if best is not current:
                 report['actions'].append(dict(group=group['id'], members=list(group['members']),
                     position_changed=_position_key(current, index, group) != _position_key(best, index, group),
+                    orientation_changed=any(current.orient[i] != best.orient[i] for i in own),
                     before={n:list(current.pos_of(index[n])) for n in group['members']},
                     after={n:list(best.pos_of(index[n])) for n in group['members']},
                     before_metrics=before, after_metrics=best_metrics))

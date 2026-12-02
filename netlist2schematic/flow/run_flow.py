@@ -255,11 +255,9 @@ def run(path, *, mode='layered', iterations=20000, seed=20261029,
                                    'reason': ('disabled' if spacing_seconds == 0 else 'time_budget' if available_spacing <= 0 else 'no_attempted_layout')})
                 _check_source(source, source_hash)
                 if result is None:
-                    available_bus = budget.allocate('bus_fallback', fallback_seconds, reserve=finishing_reserve)
-                    if available_bus <= 0:
-                        raise _time_budget_failure(budget, stages) from exc
-                    result = _bus_result(source, cell, seed, options, available_bus, stages,
-                                         trigger='normal_routing_failed')
+                    raise RoutingFailure('No verified route completed; automatic bus replacement is disabled',
+                        dict(reason='recovery_failed', automatic_bus=False,
+                             stages=deepcopy(stages))) from exc
             else:
                 stages.append(_valid_stage('normal', result, perf_counter() - started))
         _check_source(source, source_hash)
@@ -1272,7 +1270,7 @@ def main(argv=None, default_mode='layered'):
     parser.add_argument('--candidate-id',
                         help='Replay candidate 1, 2 or 3; 0 explicitly runs the legacy reference')
     parser.add_argument('--fallback', choices=('auto', 'off', 'only'),
-                        help='Default: auto for netlists, off for candidate replay')
+                        help='auto: bounded layout-preserving recovery; off: disabled; only: explicitly force legacy bus (never automatic)')
     parser.add_argument('--local-rescue', choices=('auto', 'off'),
                         help='Failure-only local routing; defaults to fallback policy, off for saved rerouting')
     parser.add_argument('--rescue-seconds', type=float, default=None,

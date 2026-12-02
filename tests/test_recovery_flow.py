@@ -178,33 +178,37 @@ class RecoveryFlowTests(unittest.TestCase):
         self.assertEqual(['normal', 'local_rescue'],
                          [s['stage'] for s in diagnostic['diagnostics']['stages']])
 
-    def test_failed_normal_and_spacing_use_verified_bus_and_keep_diagnostics(self):
+    def test_failed_normal_and_spacing_keep_diagnostics_without_automatic_bus(self):
         with patch('netlist2schematic.flow.run_flow._normal_result', side_effect=self.failure()), \
                 patch('netlist2schematic.recovery.spacing_retry.retry_spacing', side_effect=RoutingFailure(
                     'spacing blocked', {'reason': 'no_path', 'net': 'output'})) as retry:
-            data = self.generate()
+            with self.assertRaises(RoutingFailure) as caught:
+                self.generate()
         self.assertEqual(1, retry.call_count)
-        self.assertEqual('bus_fallback', data['routing_stage'])
-        self.assertEqual('constructive-bus-v1', data['validation']['router'])
-        self.assertTrue(data['validation']['valid'])
-        self.assertEqual(['normal', 'local_rescue', 'spacing_retry', 'bus_fallback'],
-                         [s['stage'] for s in data['recovery']['stages']])
-        self.assertEqual('no_path', data['recovery']['stages'][2]['diagnostics']['reason'])
+        diagnostic=caught.exception.diagnostics
+        self.assertFalse(diagnostic['automatic_bus'])
+        self.assertEqual(['normal', 'local_rescue', 'spacing_retry'],
+                         [s['stage'] for s in diagnostic['stages']])
+        self.assertEqual('no_path', diagnostic['stages'][2]['diagnostics']['reason'])
+        self.assertFalse(list(self.destination.glob('*-placement.json')))
         self.assertEqual(self.original, self.source.read_bytes())
 
     def test_no_attempted_layout_skips_spacing(self):
         with patch('netlist2schematic.flow.run_flow._normal_result', side_effect=self.failure(context=False)), \
                 patch('netlist2schematic.recovery.spacing_retry.retry_spacing', side_effect=AssertionError('no layout')):
-            data = self.generate()
-        self.assertEqual('no_attempted_layout', data['recovery']['stages'][1]['reason'])
-        self.assertEqual('no_attempted_layout', data['recovery']['stages'][2]['reason'])
-        self.assertEqual('bus_fallback', data['routing_stage'])
+            with self.assertRaises(RoutingFailure) as caught:
+                self.generate()
+        diagnostic=caught.exception.diagnostics
+        self.assertEqual('no_attempted_layout', diagnostic['stages'][1]['reason'])
+        self.assertEqual('no_attempted_layout', diagnostic['stages'][2]['reason'])
+        self.assertFalse(diagnostic['automatic_bus'])
 
     def test_zero_spacing_budget_skips_retry(self):
         with patch('netlist2schematic.flow.run_flow._normal_result', side_effect=self.failure()), \
                 patch('netlist2schematic.recovery.spacing_retry.retry_spacing', side_effect=AssertionError('disabled')):
-            data = self.generate(spacing_seconds=0)
-        self.assertEqual('disabled', data['recovery']['stages'][2]['reason'])
+            with self.assertRaises(RoutingFailure) as caught:
+                self.generate(spacing_seconds=0)
+        self.assertEqual('disabled', caught.exception.diagnostics['stages'][2]['reason'])
 
     def test_only_skips_normal_and_spacing_and_uses_separate_bus_deadline(self):
         from netlist2schematic.recovery import fallback_bus
@@ -232,11 +236,14 @@ class RecoveryFlowTests(unittest.TestCase):
         self.assertEqual('time_budget', diagnostic['diagnostics']['reason'])
 
     def test_candidate_replay_defaults_to_off_but_explicit_auto_recovers(self):
-        with patch('netlist2schematic.flow.run_flow._normal_result', side_effect=self.failure(context=False)):
+        recovered=deepcopy(self.normal)
+        recovered[4]['routing_stage']='spacing_retry'
+        with patch('netlist2schematic.flow.run_flow._normal_result', side_effect=self.failure()), \
+                patch('netlist2schematic.recovery.spacing_retry.retry_spacing', return_value=recovered):
             with self.assertRaises(RoutingFailure):
                 self.generate(candidate_id='1')
             data = self.generate(candidate_id='1', fallback='auto')
-        self.assertEqual('bus_fallback', data['routing_stage'])
+        self.assertEqual('spacing_retry', data['routing_stage'])
         self.assertFalse((self.destination / 'routing-diagnostics.json').exists())
 
     def test_nonrouting_error_does_not_start_recovery(self):
@@ -267,7 +274,7 @@ class RecoveryFlowTests(unittest.TestCase):
         self.assertEqual(originals, self.artifacts())
         diagnostic = json.loads((self.destination / 'routing-diagnostics.json').read_text(encoding='utf-8'))
         self.assertEqual('recovery_failed', diagnostic['diagnostics']['reason'])
-        self.assertEqual(['normal', 'local_rescue', 'spacing_retry', 'bus_fallback'],
+        self.assertEqual(['normal', 'local_rescue', 'spacing_retry'],
                          [s['stage'] for s in diagnostic['diagnostics']['stages']])
         self.assertEqual(self.original, self.source.read_bytes())
 
